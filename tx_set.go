@@ -60,7 +60,9 @@ func (tx *Tx) SRem(key string, members ...string) (res int, err error) {
 }
 
 // SMove moves a member from src to dst.  If both keys have expired, the key is
-// evicted.
+// evicted. The move is buffered in the transaction and applied when the
+// transaction commits, so a rolled-back or panicked transaction leaves both
+// sets untouched.
 func (tx *Tx) SMove(src, dst string, member string) error {
 	if tx.db.hasExpired(src, Set) {
 		tx.db.evict(src, Hash)
@@ -71,11 +73,14 @@ func (tx *Tx) SMove(src, dst string, member string) error {
 		return ErrExpiredKey
 	}
 
-	ok := tx.db.setStore.SMove(src, dst, member)
-	if ok {
-		e := newRecordWithValue([]byte(src), []byte(member), []byte(dst), SetRecord, SetSMove)
-		tx.addRecord(e)
+	// Mirror the existence check performed by the set library's SMove; the
+	// actual move is executed by buildSetRecord when the transaction commits.
+	if !tx.db.setStore.SIsMember(src, member) {
+		return nil
 	}
+
+	e := newRecordWithValue([]byte(src), []byte(member), []byte(dst), SetRecord, SetSMove)
+	tx.addRecord(e)
 	return nil
 }
 

@@ -43,7 +43,17 @@ func (tx *Tx) unlock() {
 }
 
 // managed calls a block of code that is fully contained in a transaction.
-// This method is intended to be wrapped by Update and View
+// This method is intended to be wrapped by Update and View.
+//
+// The outcome of the transaction follows how fn exits:
+//   - fn returns nil: a writable transaction is committed (a read-only one
+//     is released via Rollback);
+//   - fn returns a non-nil error: the transaction is rolled back and that
+//     error is returned to the caller;
+//   - fn panics: the transaction is aborted. Its buffered records are
+//     discarded without being applied to the stores or written to the log,
+//     the database lock is released, and the original panic value is
+//     re-raised so the caller's own recover handles it unchanged.
 func (db *FlashDB) managed(writable bool, fn func(tx *Tx) error) (err error) {
 	var tx *Tx
 	tx, err = db.Begin(writable)
@@ -51,6 +61,14 @@ func (db *FlashDB) managed(writable bool, fn func(tx *Tx) error) (err error) {
 		return
 	}
 	defer func() {
+		if recovered := recover(); recovered != nil {
+			// The callback did not complete normally. Roll the transaction
+			// back to drop every buffered change (nothing has been applied or
+			// persisted yet), release the lock so later transactions are not
+			// blocked, and propagate the original panic to the caller.
+			_ = tx.Rollback()
+			panic(recovered)
+		}
 		if err != nil {
 			// The caller returned an error. We must rollback.
 			_ = tx.Rollback()

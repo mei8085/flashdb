@@ -109,17 +109,23 @@ func (tx *Tx) ZRevRangeWithScores(key string, start, stop int) []interface{} {
 }
 
 // ZRem removes the member from the sorted set at key.
+// The removal is buffered in the transaction and applied when the
+// transaction commits, so a rolled-back or panicked transaction leaves the
+// stored set untouched.
 func (tx *Tx) ZRem(key string, member string) (ok bool, err error) {
 	if tx.db.hasExpired(key, ZSet) {
 		tx.db.evict(key, ZSet)
 		return
 	}
 
-	ok = tx.db.zsetStore.ZRem(key, member)
-	if ok {
-		e := newRecord([]byte(key), []byte(member), ZSetRecord, ZSetZRem)
-		tx.addRecord(e)
+	// Only stage the removal when the member currently exists; the actual
+	// removal happens in buildZsetRecord when the transaction commits.
+	if exists, _ := tx.db.zsetStore.ZScore(key, member); !exists {
+		return
 	}
+	ok = true
+	e := newRecord([]byte(key), []byte(member), ZSetRecord, ZSetZRem)
+	tx.addRecord(e)
 
 	return
 }
