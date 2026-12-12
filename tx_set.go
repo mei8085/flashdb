@@ -4,15 +4,16 @@ import (
 	"time"
 )
 
-// SAdd adds one or more members to the set stored at key. If a member exists at
-// key, it is skipped.
+// SAdd adds one or more members to the set stored at key. Each call is
+// recorded in transaction order; the set itself deduplicates identical
+// members when the records are applied. Recording every call (instead of
+// skipping based on the committed view) ensures that an add which follows a
+// remove inside the same transaction is not lost when the member already
+// existed before the transaction started.
 func (tx *Tx) SAdd(key string, members ...string) (err error) {
 	for _, m := range members {
-		exist := tx.db.setStore.SIsMember(key, m)
-		if !exist {
-			e := newRecord([]byte(key), []byte(m), SetRecord, SetSAdd)
-			tx.addRecord(e)
-		}
+		e := newRecord([]byte(key), []byte(m), SetRecord, SetSAdd)
+		tx.addRecord(e)
 	}
 	return
 }

@@ -4,11 +4,15 @@ import (
 	"time"
 )
 
-// HSet sets field in the hash stored at key to value.
+// HSet sets field in the hash stored at key to value. Every call is recorded
+// in transaction order so that repeated overwrites and deletes inside the same
+// transaction are all persisted and replayed in sequence; the last operation
+// of the sequence always determines the committed state.
 func (tx *Tx) HSet(key string, field string, value string) (res int, err error) {
-	existVal := tx.HGet(key, field)
-	if existVal == value {
-		return
+	// Preserve the lazy expiry eviction that the previous read-based
+	// implementation performed before writing.
+	if tx.db.hasExpired(key, Hash) {
+		tx.db.evict(key, Hash)
 	}
 
 	e := newRecordWithValue([]byte(key), []byte(field), []byte(value), HashRecord, HashHSet)
